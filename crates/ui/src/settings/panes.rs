@@ -1,5 +1,5 @@
 use crate::primitives::tokens::typography::TextRole;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -2008,6 +2008,14 @@ fn shortcut_state(view: &SettingsWindowView) -> (Rc<Vec<ResolvedShortcut>>, Rc<S
     (resolved, shown)
 }
 
+fn shortcut_words(query: &str) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    query
+        .split_whitespace()
+        .filter(|&word| seen.insert(word))
+        .collect()
+}
+
 fn shortcut_sections(
     resolved: &[ResolvedShortcut],
     query: &str,
@@ -2015,7 +2023,7 @@ fn shortcut_sections(
     layer: &state::shortcuts::ShiftLayer,
 ) -> ShortcutSections {
     let filter_query = query.trim().to_lowercase();
-    let words: Vec<&str> = filter_query.split_whitespace().collect();
+    let words = shortcut_words(&filter_query);
     let combo = state::shortcuts::Shortcut::current_search(query);
     let combo_keys = combo.map(|combo| (combo, combo.current_format()));
     let mut found_by_keyword = false;
@@ -4055,6 +4063,33 @@ pub fn sync_section(view: &SettingsWindowView) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shortcut_search_checks_each_word_once() {
+        assert_eq!(
+            super::shortcut_words(" tabs\tview tabs\nview "),
+            ["tabs", "view"]
+        );
+        assert_eq!(super::shortcut_words(&"tabs ".repeat(25_000)), ["tabs"]);
+        assert!(super::shortcut_words(" \t\n").is_empty());
+    }
+
+    #[test]
+    fn repeated_shortcut_search_words_keep_the_same_matches() {
+        use super::{ShortcutHit, shortcut_hit, shortcut_words};
+
+        for (query, expected) in [
+            ("view tabs VIEW", Some(ShortcutHit::Named)),
+            ("view sidebar SIDEBAR", Some(ShortcutHit::Keyword)),
+            ("view missing VIEW", None),
+        ] {
+            let query = query.to_lowercase();
+            let repeated: Vec<_> = query.split_whitespace().collect();
+            let unique = shortcut_words(&query);
+            assert_eq!(shortcut_hit(&repeated, "view tabs", "sidebar"), expected);
+            assert_eq!(shortcut_hit(&unique, "view tabs", "sidebar"), expected);
+        }
+    }
+
     #[test]
     fn caption_preview_matches_native_video_colors_at_every_opacity() {
         use crate::primitives::theme_bridge::theme_color;
